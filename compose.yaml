@@ -1,0 +1,94 @@
+name: cassandra-review
+
+x-settings: &settings
+  CASSANDRA_DC: dc1
+  CASSANDRA_ENDPOINT_SNITCH: GossipingPropertyFileSnitch
+  CASSANDRA_NUM_TOKENS: "16"
+  MAX_HEAP_SIZE: 768M
+  JVM_EXTRA_OPTS: "-XX:ActiveProcessorCount=2"
+
+x-node: &node
+  image: cassandra:5.0.9
+  stop_grace_period: 2m
+  healthcheck:
+    test: ["CMD", "cqlsh", "-e", "SELECT release_version FROM system.local;"]
+    interval: 15s
+    timeout: 12s
+    retries: 30
+    start_period: 60s
+
+x-replicated: &replicated
+  <<: *node
+  profiles: ["cluster"]
+
+x-ring: &ring
+  <<: *settings
+  CASSANDRA_CLUSTER_NAME: review-replicated
+  CASSANDRA_SEEDS: replica1
+
+services:
+  node1:
+    <<: *node
+    environment:
+      <<: *settings
+      CASSANDRA_CLUSTER_NAME: review-single
+      CASSANDRA_RACK: rack1
+    ports:
+      - "127.0.0.1:9042:9042"
+    volumes:
+      - single-data:/var/lib/cassandra
+      - ./labs:/labs:ro
+
+  replica1:
+    <<: *replicated
+    networks:
+      replicated:
+        ipv4_address: "${REVIEW_SUBNET_PREFIX:-172.29.247}.11"
+    environment:
+      <<: *ring
+      CASSANDRA_RACK: rack1
+    volumes:
+      - replica1-data:/var/lib/cassandra
+      - ./labs:/labs:ro
+
+  replica2:
+    <<: *replicated
+    networks:
+      replicated:
+        ipv4_address: "${REVIEW_SUBNET_PREFIX:-172.29.247}.12"
+    environment:
+      <<: *ring
+      CASSANDRA_RACK: rack2
+    volumes:
+      - replica2-data:/var/lib/cassandra
+      - ./labs:/labs:ro
+    depends_on:
+      replica1:
+        condition: service_healthy
+
+  replica3:
+    <<: *replicated
+    networks:
+      replicated:
+        ipv4_address: "${REVIEW_SUBNET_PREFIX:-172.29.247}.13"
+    environment:
+      <<: *ring
+      CASSANDRA_RACK: rack3
+    volumes:
+      - replica3-data:/var/lib/cassandra
+      - ./labs:/labs:ro
+    depends_on:
+      replica2:
+        condition: service_healthy
+
+networks:
+  replicated:
+    ipam:
+      config:
+        - subnet: "${REVIEW_SUBNET_PREFIX:-172.29.247}.0/24"
+
+volumes:
+  single-data: {}
+  replica1-data: {}
+  replica2-data: {}
+  replica3-data: {}
